@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>タイピング流星群</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; }
+  canvas { display: block; }
+  #ui { position: fixed; top: 0; left: 0; width: 100%; pointer-events: none; }
+  #input-area { position: fixed; bottom: 0; left: 0; width: 100%; background: rgba(0,0,20,0.85); border-top: 2px solid #4ade80; }
+  #word-input { background: transparent; outline: none; color: #4ade80; font-size: 1.5rem; width: 100%; }
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,20,0.92); z-index: 50; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="ui" class="p-3 flex justify-between text-sm font-mono">
+  <span class="text-yellow-300">スコア: <span id="score">0</span></span>
+  <span class="text-red-400">残り命: <span id="lives">3</span></span>
+  <span class="text-cyan-300">ベスト: <span id="best">0</span></span>
+</div>
+
+<div id="input-area" class="p-3 px-6">
+  <input id="word-input" type="text" placeholder="単語を入力して Enter..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" class="text-green-400 w-full bg-transparent outline-none text-xl font-mono">
+</div>
+
+<div id="overlay">
+  <div class="text-center px-8">
+    <div class="text-5xl mb-4">☄️</div>
+    <h1 class="text-3xl font-bold text-white mb-2">タイピング流星群</h1>
+    <p class="text-gray-300 mb-6 text-sm">流星を入力して撃墜せよ！<br>3個逃したらゲームオーバー</p>
+    <div id="gameover-msg" class="hidden mb-4">
+      <p class="text-red-400 text-xl font-bold mb-1">ゲームオーバー</p>
+      <p class="text-yellow-300">スコア: <span id="final-score">0</span></p>
+    </div>
+    <button id="start-btn" class="bg-green-500 hover:bg-green-400 text-black font-bold py-3 px-8 rounded-full text-lg transition">スタート</button>
+    <button id="reset-best" class="ml-3 bg-gray-700 hover:bg-gray-600 text-white py-2 px-4 rounded-full text-sm transition">ベストリセット</button>
+  </div>
+</div>
+
+<script>
+const WORDS = ['cat','sky','run','jump','star','moon','wind','rain','snow','sun','fire','leaf',
+  'rose','tree','bird','fish','frog','lake','hill','rock','cave','wave','mist','dust',
+  'glow','dark','cold','warm','soft','fast','slow','bold','wise','brave','dream','river',
+  'cloud','flame','stone','river','light','heart','bloom','frost','storm','tiger','eagle',
+  'ocean','comet','orbit'];
+
+const LS_KEY = 'app-factory-typing-meteor-shower-v1';
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const input = document.getElementById('word-input');
+const overlay = document.getElementById('overlay');
+const scoreEl = document.getElementById('score');
+const livesEl = document.getElementById('lives');
+const bestEl = document.getElementById('best');
+const finalScoreEl = document.getElementById('final-score');
+const gameoverMsg = document.getElementById('gameover-msg');
+
+let W, H, meteors, score, lives, running, animId, spawnTimer, baseSpeed, stars;
+
+function loadBest() {
+  try { return JSON.parse(localStorage.getItem(LS_KEY)) || { best: 0 }; } catch { return { best: 0 }; }
+}
+function saveBest(s) {
+  const d = loadBest();
+  if (s > d.best) { d.best = s; localStorage.setItem(LS_KEY, JSON.stringify(d)); }
+}
+
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+
+function makeStars() {
+  stars = Array.from({length: 150}, () => ({
+    x: Math.random() * W, y: Math.random() * H,
+    r: Math.random() * 1.5 + 0.3,
+    a: Math.random()
+  }));
+}
+
+function spawnMeteor() {
+  const word = WORDS[Math.floor(Math.random() * WORDS.length)];
+  const x = 60 + Math.random() * (W - 120);
+  meteors.push({
+    word, x, y: -30,
+    speed: baseSpeed + Math.random() * 0.3,
+    typed: '',
+    hue: Math.floor(Math.random() * 360),
+    tail: []
+  });
+}
+
+function initGame() {
+  meteors = [];
+  score = 0; lives = 3; running = true;
+  baseSpeed = 0.8;
+  spawnTimer = 0;
+  scoreEl.textContent = '0';
+  livesEl.textContent = '3';
+  bestEl.textContent = loadBest().best;
+  input.value = '';
+  input.focus();
+}
+
+function drawStars() {
+  stars.forEach(s => {
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,255,255,${s.a})`;
+    ctx.fill();
+  });
+}
+
+function drawMeteor(m) {
+  const len = 40 + m.word.length * 3;
+  const grad = ctx.createLinearGradient(m.x, m.y - len, m.x + len * 0.3, m.y);
+  grad.addColorStop(0, 'transparent');
+  grad.addColorStop(1, `hsl(${m.hue},100%,70%)`);
+  ctx.beginPath();
+  ctx.moveTo(m.x, m.y - len);
+  ctx.lineTo(m.x + len * 0.3, m.y);
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(m.x + len * 0.3, m.y, 5, 0, Math.PI * 2);
+  ctx.fillStyle = `hsl(${m.hue},100%,80%)`;
+  ctx.fill();
+
+  // word text
+  ctx.font = 'bold 16px monospace';
+  const typed = m.typed;
+  const rest = m.word.slice(typed.length);
+  const full = m.word;
+  const tw = ctx.measureText(full).width;
+  const tx = m.x + len * 0.3 + 8;
+
+  ctx.fillStyle = '#86efac';
+  ctx.fillText(typed, tx, m.y + 5);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(rest, tx + ctx.measureText(typed).width, m.y + 5);
+}
+
+let lastTime = 0;
+function loop(ts) {
+  if (!running) return;
+  const dt = Math.min(ts - lastTime, 50);
+  lastTime = ts;
+
+  ctx.fillStyle = 'rgba(0,0,12,0.25)';
+  ctx.fillRect(0, 0, W, H);
+  drawStars();
+
+  spawnTimer += dt;
+  const interval = Math.max(1200, 3000 - score * 40);
+  if (spawnTimer > interval) { spawnMeteor(); spawnTimer = 0; }
+
+  baseSpeed = 0.8 + score * 0.02;
+
+  const bottom = H - 80;
+  for (let i = meteors.length - 1; i >= 0; i--) {
+    const m = meteors[i];
+    m.y += m.speed * dt / 16;
+    drawMeteor(m);
+    if (m.y > bottom) {
+      meteors.splice(i, 1);
+      lives--;
+      livesEl.textContent = lives;
+      if (lives <= 0) { endGame(); return; }
+    }
+  }
+
+  animId = requestAnimationFrame(loop);
+}
+
+function endGame() {
+  running = false;
+  cancelAnimationFrame(animId);
+  saveBest(score);
+  finalScoreEl.textContent = score;
+  gameoverMsg.classList.remove('hidden');
+  overlay.style.display = 'flex';
+}
+
+input.addEventListener('input', () => {
+  const val = input.value.trim().toLowerCase();
+  for (let i = 0; i < meteors.length; i++) {
+    const m = meteors[i];
+    if (m.word.startsWith(val)) { m.typed = val; }
+    if (val === m.word) {
+      meteors.splice(i, 1);
+      score++;
+      scoreEl.textContent = score;
+      input.value = '';
+      // clear other typed
+      meteors.forEach(mx => mx.typed = '');
+      return;
+    }
+  }
+});
+
+document.getElementById('start-btn').addEventListener('click', () => {
+  overlay.style.display = 'none';
+  gameoverMsg.classList.add('hidden');
+  initGame();
+  lastTime = performance.now();
+  animId = requestAnimationFrame(loop);
+});
+
+document.getElementById('reset-best').addEventListener('click', () => {
+  localStorage.setItem(LS_KEY, JSON.stringify({ best: 0 }));
+  bestEl.textContent = '0';
+});
+
+window.addEventListener('resize', () => { resize(); makeStars(); });
+resize();
+makeStars();
+bestEl.textContent = loadBest().best;
+</script>
+</body>
+</html>
